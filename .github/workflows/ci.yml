@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request: {}
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint and type-check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          python-version: '3.13'
+          # No cache: a tag push runs this workflow too, and a restored cache is state an earlier,
+          # less trusted run could have written. The dependencies install in seconds anyway.
+          enable-cache: false
+
+      - run: uv sync --locked
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - run: uv run pyright
+      # The action runs model output on someone else's runner, so its own workflows and
+      # `action.yml` are held to zizmor's audits rather than to review alone.
+      - run: uv run zizmor --persona=auditor .
+
+  test:
+    name: Unit tests on Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.13']
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          # No cache: a tag push runs this workflow too, and a restored cache is state an earlier,
+          # less trusted run could have written. The dependencies install in seconds anyway.
+          enable-cache: false
+
+      - run: uv run --locked pytest
+
+  # Runs the action itself, as a workflow would, against Pydantic AI's offline `test` model: the
+  # install step, the runner, and the outputs, on a real runner with no credentials at all.
+  end-to-end:
+    name: End-to-end on ${{ matrix.os }}, Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        # The oldest Python the action accepts, and its default.
+        python-version: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - id: spec
+        name: Run an agent spec that names its own model
+        # The job exists to run the action as checked out, so the workspace form is the point.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          python-version: ${{ matrix.python-version }}
+          agent: tests/fixtures/reviewer.yml
+          prompt: Review the change.
+
+      - id: prompt-file
+        name: Run an agent spec from a prompt file, overriding its model
+        # The job exists to run the action as checked out, so the workspace form is the point.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          python-version: ${{ matrix.python-version }}
+          agent: tests/fixtures/reviewer.yml
+          model: test
+          prompt-file: tests/fixtures/prompt.md
+
+      - id: forging
+        name: Run a Python agent installed from the checkout
+        # The job exists to run the action as checked out, so the workspace form is the point.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          python-version: ${{ matrix.python-version }}
+          agent: e2e_agents:forging
+          prompt: Review the change.
+          pip-install: ./tests/fixtures/e2e_agents
+
+      - name: Check each answer came back whole
+        env:
+          SPEC: ${{ steps.spec.outputs.result }}
+          PROMPT_FILE: ${{ steps.prompt-file.outputs.result }}
+          FORGING: ${{ steps.forging.outputs.result }}
+        run: |
+          status=0
+          [[ "$SPEC" == 'success (no tool calls)' ]] || { echo 'spec: unexpected result'; status=1; }
+          [[ "$PROMPT_FILE" == 'success (no tool calls)' ]] || { echo 'prompt-file: unexpected result'; status=1; }
+          # A bare `EOF` line and a `name=value` line would each end or split a statically
+          # delimited output; the answer has to survive with both intact.
+          expected=$'first line\n::error::forged\nEOF\nresult=forged'
+          [[ "$FORGING" == "$expected" ]] || { echo 'forging: the answer did not come back whole'; status=1; }
+          exit "$status"

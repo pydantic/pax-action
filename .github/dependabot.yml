@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # Covers `action.yml` as well as the workflows: the action's own pinned `uses:` are what
+  # every workflow that runs it inherits.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # A week before adopting a new release: long enough for a compromised one to be noticed and
+    # pulled, which is how the tj-actions and reviewdog tags were caught.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ['*']

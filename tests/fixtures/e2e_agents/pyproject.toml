@@ -1,0 +1,12 @@
+# A project that defines its own agent, installed through the action's `pip-install` input the
+# way a user's own repository would be.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "e2e-agents"
+version = "0"
+
+[tool.setuptools]
+py-modules = ["e2e_agents"]
