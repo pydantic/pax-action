@@ -9,7 +9,7 @@ one prompt and gives you back what it said, as the step's `result` output.
 ```yaml
 - uses: pydantic/pydantic-ai-action@v1
   with:
-    model: openai:gpt-5.6-sol
+    model: openai:gpt-6.1-sol
     prompt: Summarize what changed in this pull request.
   env:
     OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -101,7 +101,7 @@ jobs:
       - id: agent
         uses: pydantic/pydantic-ai-action@v1
         with:
-          model: openai:gpt-5.6-sol
+          model: openai:gpt-6.1-sol
           prompt: Summarize what changed in this pull request.
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -126,7 +126,7 @@ To run your own [`Agent`](https://pydantic.dev/docs/ai/core-concepts/agent/), na
 - uses: pydantic/pydantic-ai-action@v1
   with:
     agent: my_project.agents:reviewer
-    model: openai:gpt-5.6-sol
+    model: openai:gpt-6.1-sol
     prompt: Review the current checkout.
     pip-install: .
   env:
@@ -155,7 +155,7 @@ it or when `harness-version` is set. It needs Python 3.11 or later.
 | `prompt` | | The prompt to send. Set exactly one of `prompt` and `prompt-file`. |
 | `prompt-file` | | A prompt file, read relative to `working-directory`. |
 | `agent` | `pydantic_ai_harness.coder:coder_agent` | A `module:variable` target, or a `.yml`, `.yaml` or `.json` agent spec file. |
-| `model` | | A [model](https://pydantic.dev/docs/ai/models/overview/) such as `openai:gpt-5.6-sol`. Overrides the agent's own model; required when it has none. |
+| `model` | | A [model](https://pydantic.dev/docs/ai/models/overview/) such as `openai:gpt-6.1-sol`. Overrides the agent's own model; required when it has none. |
 | `python-version` | `3.12` | The Python the agent runs on: 3.10 or later, or 3.11 or later for the Harness, which the default agent comes from. |
 | `pip-install` | | Extra space-separated packages, such as the project your agent lives in. |
 | `pydantic-ai-version` | `>=2.44.0` | The `pydantic-ai-slim` version specifier to install. |
