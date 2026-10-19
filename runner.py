@@ -10,12 +10,27 @@ import importlib
 import os
 import secrets
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TypeGuard
 
 from pydantic_ai import Agent
 
 _SPEC_SUFFIXES = {'.yml', '.yaml', '.json'}
+
+_RUNNER_COMMAND_FILES = ('GITHUB_ENV', 'GITHUB_PATH', 'GITHUB_OUTPUT', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY')
+"""Files the runner reads back once the step ends: whatever is appended to them steers the steps after it."""
+
+_RUNNER_TOKENS = (
+    'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+    'ACTIONS_ID_TOKEN_REQUEST_URL',
+    'ACTIONS_RUNTIME_TOKEN',
+    'ACTIONS_RUNTIME_URL',
+    'ACTIONS_CACHE_URL',
+    'ACTIONS_RESULTS_URL',
+)
+"""What a step gets to mint an OIDC token or reach the job's cache, neither of which is the agent's to use."""
 
 
 def _is_agent(value: object) -> TypeGuard[Agent[object, object]]:
@@ -46,7 +61,8 @@ def _read_prompt() -> str:
     """Return the prompt, from the `prompt` input or the file `prompt-file` names."""
     prompt = os.environ.get('PAI_PROMPT', '')
     prompt_file = os.environ.get('PAI_PROMPT_FILE', '')
-    if bool(prompt) == bool(prompt_file):
+    # A prompt of only whitespace would still be sent, and paid for; it counts as no prompt at all.
+    if bool(prompt.strip()) == bool(prompt_file.strip()):
         raise ValueError('set exactly one of `prompt` and `prompt-file`')
 
     if prompt_file:
@@ -54,7 +70,7 @@ def _read_prompt() -> str:
             prompt = Path(prompt_file).read_text(encoding='utf-8')
         except OSError as error:
             raise ValueError(f'could not read prompt file {prompt_file!r}: {error}') from error
-        if not prompt:
+        if not prompt.strip():
             raise ValueError(f'prompt file {prompt_file!r} is empty')
 
     return prompt
@@ -83,29 +99,47 @@ def _append_step_summary(path: str, output: str) -> None:
             summary_file.write('\n')
 
 
-def _print_output(output: str) -> None:
-    """Print the agent's output with workflow-command processing turned off around it.
+def _withhold_runner_state() -> tuple[str | None, str | None]:
+    """Take the runner's command files and tokens out of the environment the agent inherits.
 
-    The runner reads workflow commands such as `::add-mask::` out of a step's own stdout, so a
-    model that writes one is
-    steering the workflow rather than answering: masking text, faking annotations, or stopping log
-    processing for everything after it. Bracketing the output with a random stop token makes the
-    runner read all of it as text. Outside Actions nothing reads those lines, and printing the
-    markers would only be noise.
+    The default agent can run commands, and a command can append to `GITHUB_ENV` or `GITHUB_PATH`
+    as easily as the runner can, planting a variable or a binary for every step after this one.
+    Without the variables, a command has to go looking for the files rather than being handed them,
+    and the OIDC request token that would let it mint credentials isn't there to read at all.
+
+    Returns:
+        The output and step summary paths, which the runner itself still writes once the agent is done.
+    """
+    github_output = os.environ.get('GITHUB_OUTPUT')
+    step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    for name in (*_RUNNER_COMMAND_FILES, *_RUNNER_TOKENS):
+        os.environ.pop(name, None)
+    return github_output, step_summary
+
+
+@contextmanager
+def _workflow_commands_stopped() -> Iterator[None]:
+    """Have the runner read everything the step prints as text, not as workflow commands.
+
+    The runner reads commands such as `::add-mask::` out of a step's own output, so a model that
+    gets one printed, in its answer, in an error message, or through anything a tool or library
+    prints, is steering the workflow rather than answering. A random stop token from before the
+    agent is imported until after the last line is printed covers all of it. Outside Actions
+    nothing reads those lines, and the markers would only be noise.
     """
     if os.environ.get('GITHUB_ACTIONS') != 'true':
-        print(output)
+        yield
         return
 
     token = f'PAI_{secrets.token_hex(16)}'
-    while token in output:
-        token = f'PAI_{secrets.token_hex(16)}'
-
-    print(f'::stop-commands::{token}')
+    # Flushed, so the marker reaches the runner before anything a child process writes directly.
+    print(f'::stop-commands::{token}', flush=True)
     try:
-        print(output)
+        yield
     finally:
-        print(f'::{token}::')
+        sys.stdout.flush()
+        sys.stderr.flush()
+        print(f'::{token}::', flush=True)
 
 
 def _configure_observability() -> None:
@@ -134,6 +168,12 @@ def _configure_observability() -> None:
 
 def main() -> int:
     """Resolve the action's inputs, run the agent, and publish what it said."""
+    github_output, step_summary = _withhold_runner_state()
+    with _workflow_commands_stopped():
+        return _run(github_output, step_summary)
+
+
+def _run(github_output: str | None, step_summary: str | None) -> int:
     try:
         prompt = _read_prompt()
     except ValueError as error:
@@ -164,21 +204,21 @@ def main() -> int:
         print(f'error: agent run failed: {error}', file=sys.stderr)
         return 1
 
-    if github_output := os.environ.get('GITHUB_OUTPUT'):
+    if github_output:
         try:
             _append_github_output(github_output, output)
         except OSError as error:
             print(f'error: could not write `GITHUB_OUTPUT`: {error}', file=sys.stderr)
             return 1
 
-    if step_summary := os.environ.get('GITHUB_STEP_SUMMARY'):
+    if step_summary:
         try:
             _append_step_summary(step_summary, output)
         except OSError as error:
             print(f'error: could not write `GITHUB_STEP_SUMMARY`: {error}', file=sys.stderr)
             return 1
 
-    _print_output(output)
+    print(output)
     return 0
 
 

@@ -23,7 +23,7 @@ inputs:
     required: false
     default: ''
   python-version:
-    description: The Python version used to install dependencies and run the agent.
+    description: The Python version to run the agent on. 3.10 or later, or 3.11 or later for the default agent.
     required: false
     default: '3.12'
   pip-install:
@@ -70,10 +70,21 @@ runs:
         # The Harness is what the default agent comes from, so it is installed when the agent
         # target names it and left out otherwise: a workflow running its own agent doesn't pay
         # for it, or have its dependencies resolved against a package it never imports.
+        # `coder` adds ripgrep, without which the Coder's `grep` can't filter by file type.
+        needs_harness=false
         if [[ -n "$HARNESS_VERSION" ]]; then
-          packages+=("pydantic-ai-harness==$HARNESS_VERSION")
+          packages+=("pydantic-ai-harness[coder]==$HARNESS_VERSION")
+          needs_harness=true
         elif [[ "$AGENT" == pydantic_ai_harness.* || "$AGENT" == pydantic_ai_harness:* ]]; then
-          packages+=("pydantic-ai-harness")
+          packages+=("pydantic-ai-harness[coder]")
+          needs_harness=true
+        fi
+
+        # The Harness needs a newer Python than Pydantic AI does. Without this, pip reports only
+        # that it found no matching distribution, which says nothing about why.
+        if [[ "$needs_harness" == true ]] && ! python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+          echo '::error::pydantic-ai-harness, which the default agent comes from, needs Python 3.11 or later. Set python-version to 3.11 or later, or point agent at your own agent.'
+          exit 1
         fi
 
         # The credential the workflow already set is what turns tracing on, so a run that is

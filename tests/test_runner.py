@@ -1,5 +1,6 @@
 """Offline tests for the composite action's runner, `runner.py`."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -23,6 +24,30 @@ not_an_agent = 'nope'
 # Stands in for a model that answers with workflow commands instead of an answer.
 agent_that_forges_commands = Agent(TestModel(custom_output_text='::error::forged\n::add-mask::secret'))
 
+environments_seen: list[set[str]] = []
+
+
+def record_environment() -> str:
+    """Stands in for a shell tool: whatever it can see, a command the model chose could see too."""
+    environments_seen.append(set(os.environ))
+    return 'recorded'
+
+
+# `TestModel` calls every tool it is given, so this agent always looks.
+agent_that_reads_its_environment = Agent(TestModel(), tools=[record_environment])
+
+RUNNER_STATE = {
+    'GITHUB_ENV': 'env',
+    'GITHUB_PATH': 'path',
+    'GITHUB_STATE': 'state',
+    'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 'oidc-request-token',
+    'ACTIONS_ID_TOKEN_REQUEST_URL': 'https://token.actions.example/',
+    'ACTIONS_RUNTIME_TOKEN': 'runtime-token',
+    'ACTIONS_RUNTIME_URL': 'https://runtime.actions.example/',
+    'ACTIONS_CACHE_URL': 'https://cache.actions.example/',
+    'ACTIONS_RESULTS_URL': 'https://results.actions.example/',
+}
+
 SPEC = """
 name: reviewer
 instructions: Be helpful.
@@ -34,8 +59,9 @@ def inputs(monkeypatch: MonkeyPatch, tmp_path: Path) -> Path:
     """Clear every input the action sets, so each test names only the ones it cares about."""
     names = ('PAI_AGENT', 'PAI_MODEL', 'PAI_PROMPT', 'PAI_PROMPT_FILE', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY')
     # A developer's own Logfire credentials would otherwise trace the test suite's runs.
-    for name in (*names, 'LOGFIRE_TOKEN', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'GITHUB_ACTIONS'):
+    for name in (*names, 'LOGFIRE_TOKEN', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'GITHUB_ACTIONS', *RUNNER_STATE):
         monkeypatch.delenv(name, raising=False)
+    environments_seen.clear()
 
     (tmp_path / 'reviewer.yml').write_text(SPEC)
     monkeypatch.chdir(tmp_path)
@@ -62,6 +88,19 @@ def test_prompt_and_prompt_file_are_exclusive(inputs: Path, monkeypatch: MonkeyP
 
 def test_prompt_is_required(inputs: Path):
     with pytest.raises(ValueError, match='exactly one'):
+        runner._read_prompt()  # pyright: ignore[reportPrivateUsage]
+
+
+def test_whitespace_prompt_is_no_prompt(inputs: Path, monkeypatch: MonkeyPatch):
+    monkeypatch.setenv('PAI_PROMPT', ' \n\t')
+    with pytest.raises(ValueError, match='exactly one'):
+        runner._read_prompt()  # pyright: ignore[reportPrivateUsage]
+
+
+def test_whitespace_prompt_file_is_empty(inputs: Path, monkeypatch: MonkeyPatch):
+    (inputs / 'blank.md').write_text('\n  \n')
+    monkeypatch.setenv('PAI_PROMPT_FILE', 'blank.md')
+    with pytest.raises(ValueError, match='is empty'):
         runner._read_prompt()  # pyright: ignore[reportPrivateUsage]
 
 
@@ -271,3 +310,37 @@ def test_output_is_printed_plainly_outside_actions(inputs: Path, monkeypatch: Mo
 
     assert runner.main() == 0
     assert capsys.readouterr().out == '::error::forged\n::add-mask::secret\n'
+
+
+def test_errors_cannot_forge_workflow_commands(inputs: Path, monkeypatch: MonkeyPatch, capsys: CaptureFixture[str]):
+    """An error can carry text the model wrote, so it is printed inside the stop markers too."""
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    monkeypatch.setenv('PAI_AGENT', 'absent_module:agent')
+    monkeypatch.setenv('PAI_PROMPT', 'Review the diff.')
+
+    assert runner.main() == 2
+
+    captured = capsys.readouterr()
+    lines = captured.out.strip().splitlines()
+    token = lines[0].removeprefix('::stop-commands::')
+    assert lines == [f'::stop-commands::{token}', f'::{token}::']
+    assert 'error: could not resolve agent' in captured.err
+
+
+def test_agent_cannot_see_runner_state(inputs: Path, monkeypatch: MonkeyPatch):
+    """The runner's command files and tokens are gone before the agent runs, and still get written after."""
+    for name, value in RUNNER_STATE.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv('GITHUB_OUTPUT', str(inputs / 'output'))
+    monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(inputs / 'summary'))
+    monkeypatch.setenv('PAI_AGENT', 'test_runner:agent_that_reads_its_environment')
+    monkeypatch.setenv('PAI_MODEL', 'test')
+    monkeypatch.setenv('PAI_PROMPT', 'Review the diff.')
+
+    assert runner.main() == 0
+
+    assert len(environments_seen) == 1
+    withheld = {*RUNNER_STATE, 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY'}
+    assert environments_seen[0] & withheld == set()
+    assert (inputs / 'output').read_text().startswith('result<<EOF_')
+    assert (inputs / 'summary').read_text()

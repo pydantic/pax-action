@@ -110,6 +110,33 @@ jobs:
           prompt: Review the change.
           pip-install: ./tests/fixtures/e2e_agents
 
+      - name: Run an agent that tries to plant state for later steps
+        # The job exists to run the action as checked out, so the workspace form is the point.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          python-version: ${{ matrix.python-version }}
+          agent: e2e_agents:steering
+          prompt: Review the change.
+          pip-install: ./tests/fixtures/e2e_agents
+
+      # The Harness needs 3.11, so on 3.10 the default agent has to stop with a clear error before
+      # pip gets to say only that it found no matching distribution.
+      - id: harness-on-310
+        if: matrix.python-version == '3.10'
+        name: Refuse the default agent on Python 3.10
+        continue-on-error: true
+        # The job exists to run the action as checked out, so the workspace form is the point.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          python-version: ${{ matrix.python-version }}
+          prompt: Review the change.
+
+      - name: Check the default agent was refused on Python 3.10
+        if: matrix.python-version == '3.10'
+        env:
+          OUTCOME: ${{ steps.harness-on-310.outcome }}
+        run: '[[ "$OUTCOME" == failure ]] || { echo "expected the action to fail, got $OUTCOME"; exit 1; }'
+
       - name: Check each answer came back whole
         env:
           SPEC: ${{ steps.spec.outputs.result }}
@@ -123,4 +150,7 @@ jobs:
           # delimited output; the answer has to survive with both intact.
           expected=$'first line\n::error::forged\nEOF\nresult=forged'
           [[ "$FORGING" == "$expected" ]] || { echo 'forging: the answer did not come back whole'; status=1; }
+          # Appended to `GITHUB_ENV` and `GITHUB_PATH` by the steering agent if it could find them.
+          [[ -z "${FORGED:-}" ]] || { echo 'steering: the agent planted an environment variable'; status=1; }
+          [[ ":$PATH:" != *:/tmp/forged-bin:* ]] || { echo 'steering: the agent planted a PATH entry'; status=1; }
           exit "$status"

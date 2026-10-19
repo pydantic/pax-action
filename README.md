@@ -23,9 +23,12 @@ covers when to use this action and when to use
 
 > [!WARNING]
 > The agent runs on the runner as the workflow user, not in a sandbox, and the default `Coder` can
-> run commands. Anything the job can reach, the model can reach. Use this action where **you**
-> decide what the agent is asked to do. When the prompt or the checkout can come from someone
-> else — an issue, a comment, a pull request from a fork — use
+> run commands. Anything the job can reach, the model can reach. Use this action only when
+> **everything the agent is given is trusted**: the prompt, the checkout, the agent or spec it
+> runs, and the packages `pip-install` installs, which run their own build code with the provider
+> credential already in the environment. A branch counts as untrusted if anyone you wouldn't hand
+> the credential to can push to it. When any of these can come from someone else — an issue, a
+> comment, a pull request from a fork — use
 > [GitHub Agentic Workflows](https://pydantic.dev/docs/ai/harness/gh-aw/), which runs the agent
 > behind an egress firewall, keeps credentials out of its reach, and writes back through safe
 > outputs.
@@ -36,23 +39,42 @@ In a workflow that runs this action:
 - **Check out with `persist-credentials: false`**, so the checkout doesn't leave a credential on
   disk for the agent to read.
 - **Guard `pull_request` jobs to your own repository's branches.** A fork's pull request gets no
-  secrets, so the step would fail anyway, and its prompt and code are the attacker's.
+  secrets, so the step would fail anyway, and its prompt and code are the attacker's. To make a
+  person approve each run, put the job in an
+  [environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+  with required reviewers.
 - **Pass the provider credential in the step's `env:`**, not an input. The action takes no API key
   input, so a key never travels through an input a failure could echo.
+- **Treat `result` as untrusted text.** It is whatever the model wrote. Pass it to a later step
+  through `env:`, a file or stdin, never as `${{ steps.<id>.outputs.result }}` inside a `run:`
+  script, where it would be executed as shell.
+- **Keep privileged steps out of the agent's job.** Anything that needs write access or a deploy
+  credential belongs in a separate job that runs after this one, reading `result` from its output.
 - **Never use `pull_request_target`** to hand this action secrets on a fork's pull request.
 
-What the action itself guarantees:
+What the action does on its side:
 
-- The agent's answer is **text, never instructions to the runner**. It is printed between a random
-  `::stop-commands::` token, so a model writing `::add-mask::` or `::error::` is printed rather than
-  obeyed, and the `result` output is delimited with a random token, so an answer can't end it early
-  or forge a second output.
-- Inputs reach the scripts **through the environment**, never through `${{ }}` in a `run:` block.
-- Python runs in **isolated mode**, so files in the checkout can't stand in for pip's modules or the
-  runner's.
-- An agent spec file **can't import code or start processes**: a spec can only name Pydantic AI's
-  built-in capabilities, and an MCP server in a spec must be an `http(s)://` URL. It can still set
-  any instructions and reach any URL, so a spec from an untrusted checkout is still untrusted.
+- **Workflow commands are stopped for the whole run.** From before the agent is imported until
+  after the last line is printed, the runner reads the step's output as text, so a model that gets
+  `::add-mask::` or `::error::` printed — in its answer, an error message, or anything a tool or
+  library prints — isn't obeyed.
+- **The `result` output is delimited with a random token**, so an answer can't end it early or
+  forge a second output.
+- **The runner's command files and tokens are withheld from the agent.** `GITHUB_ENV`,
+  `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`, the OIDC token request
+  variables and the cache and runtime tokens are removed from the environment the agent and its
+  tools inherit. This stops a command from being handed the way to plant a variable or a binary
+  for later steps, or to mint an OIDC token. It is not a sandbox: a command can still go looking
+  for the runner's files on disk, which is why privileged steps belong in another job.
+- **Inputs reach the scripts through the environment**, never through `${{ }}` in a `run:` block.
+- **Python runs in isolated mode**, so files in the checkout can't stand in for pip's modules or
+  the runner's.
+
+Pydantic AI itself limits what an [agent spec](https://pydantic.dev/docs/ai/core-concepts/agent-spec/)
+can do, in every version this action installs: a spec can only name Pydantic AI's built-in
+capabilities, so it can't import code, and an MCP server in a spec must be an `http(s)://` URL, so
+it can't start a process. A spec can still set any instructions and reach any URL, so a spec from
+an untrusted checkout is still untrusted.
 
 Exchanging a GitHub OIDC token for short-lived provider credentials is not implemented.
 
@@ -123,8 +145,8 @@ An `agent` ending in `.yml`, `.yaml` or `.json` is read as an agent spec, relati
     OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-`pydantic-ai-harness` is installed only when `agent` names something inside it, or when
-`harness-version` is set.
+`pydantic-ai-harness` is installed, with its `coder` extra, only when `agent` names something inside
+it or when `harness-version` is set. It needs Python 3.11 or later.
 
 ## Inputs
 
@@ -134,7 +156,7 @@ An `agent` ending in `.yml`, `.yaml` or `.json` is read as an agent spec, relati
 | `prompt-file` | | A prompt file, read relative to `working-directory`. |
 | `agent` | `pydantic_ai_harness.coder:coder_agent` | A `module:variable` target, or a `.yml`, `.yaml` or `.json` agent spec file. |
 | `model` | | A [model](https://pydantic.dev/docs/ai/models/overview/) such as `openai:gpt-5.6-sol`. Overrides the agent's own model; required when it has none. |
-| `python-version` | `3.12` | The Python the agent runs on, 3.10 or later. |
+| `python-version` | `3.12` | The Python the agent runs on: 3.10 or later, or 3.11 or later for the Harness, which the default agent comes from. |
 | `pip-install` | | Extra space-separated packages, such as the project your agent lives in. |
 | `pydantic-ai-version` | `>=2.44.0` | The `pydantic-ai-slim` version specifier to install. |
 | `harness-version` | | An exact `pydantic-ai-harness` version, installed whatever the agent is. |
