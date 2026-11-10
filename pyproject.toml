@@ -3,7 +3,7 @@
 [project]
 name = "pydantic-ai-action"
 version = "0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [dependency-groups]
 dev = [
@@ -19,7 +19,7 @@ package = false
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.format]
 quote-style = "single"
@@ -34,7 +34,7 @@ ignore = ["D100", "D104"]
 "tests/**/*.py" = ["D"]
 
 [tool.pyright]
-pythonVersion = "3.10"
+pythonVersion = "3.11"
 typeCheckingMode = "strict"
 reportMissingTypeStubs = false
 reportUnnecessaryTypeIgnoreComment = true

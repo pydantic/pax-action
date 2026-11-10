@@ -146,7 +146,7 @@ An `agent` ending in `.yml`, `.yaml` or `.json` is read as an agent spec, relati
 ```
 
 `pydantic-ai-harness` is installed, with its `coder` extra, only when `agent` names something inside
-it or when `harness-version` is set. It needs Python 3.11 or later.
+it or when `harness-version` is set.
 
 ## Inputs
 
@@ -156,7 +156,7 @@ it or when `harness-version` is set. It needs Python 3.11 or later.
 | `prompt-file` | | A prompt file, read relative to `working-directory`. |
 | `agent` | `pydantic_ai_harness.coder:coder_agent` | A `module:variable` target, or a `.yml`, `.yaml` or `.json` agent spec file. |
 | `model` | | A [model](https://pydantic.dev/docs/ai/models/overview/) such as `openai:gpt-6.1-sol`. Overrides the agent's own model; required when it has none. |
-| `python-version` | `3.12` | The Python the agent runs on: 3.10 or later, or 3.11 or later for the Harness, which the default agent comes from. |
+| `python-version` | `3.12` | The Python the agent runs on, 3.11 or later. |
 | `pip-install` | | Extra space-separated packages, such as the project your agent lives in. |
 | `pydantic-ai-version` | `>=2.44.0` | The `pydantic-ai-slim` version specifier to install. |
 | `harness-version` | | An exact `pydantic-ai-harness` version, installed whatever the agent is. |

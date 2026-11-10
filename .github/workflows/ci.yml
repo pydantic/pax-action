@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.13']
+        python-version: ['3.11', '3.13']
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -75,7 +75,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         # The oldest Python the action accepts, and its default.
-        python-version: ['3.10', '3.12']
+        python-version: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -119,22 +119,23 @@ jobs:
           prompt: Review the change.
           pip-install: ./tests/fixtures/e2e_agents
 
-      # The Harness needs 3.11, so on 3.10 the default agent has to stop with a clear error before
-      # pip gets to say only that it found no matching distribution.
-      - id: harness-on-310
-        if: matrix.python-version == '3.10'
-        name: Refuse the default agent on Python 3.10
+      # On 3.10 pip would quietly install the last Pydantic AI release that supported it, so the
+      # action has to refuse with a clear error instead. Checked once, on the oldest-Python leg.
+      - id: python-310
+        if: matrix.python-version == '3.11'
+        name: Refuse Python 3.10
         continue-on-error: true
         # The job exists to run the action as checked out, so the workspace form is the point.
         uses: ./ # zizmor: ignore[self-repository]
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: '3.10'
+          agent: tests/fixtures/reviewer.yml
           prompt: Review the change.
 
-      - name: Check the default agent was refused on Python 3.10
-        if: matrix.python-version == '3.10'
+      - name: Check Python 3.10 was refused
+        if: matrix.python-version == '3.11'
         env:
-          OUTCOME: ${{ steps.harness-on-310.outcome }}
+          OUTCOME: ${{ steps.python-310.outcome }}
         run: '[[ "$OUTCOME" == failure ]] || { echo "expected the action to fail, got $OUTCOME"; exit 1; }'
 
       - name: Check each answer came back whole
