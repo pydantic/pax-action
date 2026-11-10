@@ -60,12 +60,17 @@ What the action does on its side:
   library prints — isn't obeyed.
 - **The `result` output is delimited with a random token**, so an answer can't end it early or
   forge a second output.
-- **The runner's command files and tokens are withheld from the agent.** `GITHUB_ENV`,
-  `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`, the OIDC token request
-  variables and the cache and runtime tokens are removed from the environment the agent and its
-  tools inherit. This stops a command from being handed the way to plant a variable or a binary
-  for later steps, or to mint an OIDC token. It is not a sandbox: a command can still go looking
-  for the runner's files on disk, which is why privileged steps belong in another job.
+- **The runner's command files and tokens never reach the agent.** The process that runs the
+  agent is started without `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_STATE`, the OIDC token request
+  variables, or the cache and runtime tokens, so no command it runs can find them, not even in a
+  process's starting environment under `/proc`, and none can plant a variable or a binary for
+  later steps or mint an OIDC token. CI checks this on every change with an agent that searches
+  its own environment and every ancestor's. The output and job summary paths are the exception: the
+  runner needs them to publish the answer, so the most a command can do with them is add to this
+  step's own output and summary.
+- **The provider credential stays reachable.** The agent needs it, so it is in the runner's
+  environment. The default `Coder`'s commands don't inherit it — they get only `PATH`, `HOME` and
+  the locale variables — but a command can still read it from the runner process under `/proc`.
 - **Inputs reach the scripts through the environment**, never through `${{ }}` in a `run:` block.
 - **Python runs in isolated mode**, so files in the checkout can't stand in for pip's modules or
   the runner's.

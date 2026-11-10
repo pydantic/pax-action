@@ -103,9 +103,10 @@ def _withhold_runner_state() -> tuple[str | None, str | None]:
     """Take the runner's command files and tokens out of the environment the agent inherits.
 
     The default agent can run commands, and a command can append to `GITHUB_ENV` or `GITHUB_PATH`
-    as easily as the runner can, planting a variable or a binary for every step after this one.
-    Without the variables, a command has to go looking for the files rather than being handed them,
-    and the OIDC request token that would let it mint credentials isn't there to read at all.
+    as easily as the runner can, planting a variable or a binary for every step after this one, or
+    use the OIDC request token to mint credentials. `action.yml` starts this process without them,
+    which is what keeps them out of `/proc/<pid>/environ`; removing them here covers the output and
+    summary paths it has to start with, and running the script some other way.
 
     Returns:
         The output and step summary paths, which the runner itself still writes once the agent is done.

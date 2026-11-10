@@ -109,4 +109,13 @@ runs:
         PAI_MODEL: ${{ inputs.model }}
         PAI_PROMPT: ${{ inputs.prompt }}
         PAI_PROMPT_FILE: ${{ inputs.prompt-file }}
-      run: python3 -I "$GITHUB_ACTION_PATH/runner.py"
+      # Started without the runner's command files and tokens, rather than only having the runner
+      # drop them once it is running: a process's starting environment stays readable under
+      # `/proc` to every command it runs, and `exec` leaves no shell above it still holding them.
+      # The output and summary paths stay, because the runner writes them once the agent is done.
+      run: |
+        exec env \
+          -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
+          -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+          -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_RUNTIME_URL -u ACTIONS_CACHE_URL -u ACTIONS_RESULTS_URL \
+          python3 -I "$GITHUB_ACTION_PATH/runner.py"
