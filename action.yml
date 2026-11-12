@@ -35,9 +35,9 @@ inputs:
     required: false
     default: '2.67.0'
   harness-version:
-    description: The exact pydantic-ai-harness version, installed when agent names the Harness. Each Harness release needs the matching pydantic-ai-version (0.67.0 needs 2.67.0), so change them together.
+    description: The exact pydantic-ai-harness version, installed when agent names the Harness. Defaults to the release matching pydantic-ai-version.
     required: false
-    default: '0.67.0'
+    default: ''
   working-directory:
     description: The directory that packages are installed from and the agent runs in.
     required: false
@@ -90,8 +90,14 @@ runs:
         # `coder` adds what the Coder needs beyond the base install: without it, importing the
         # Coder fails, and its `grep` has no ripgrep to filter by file type.
         if [[ "$AGENT" == pydantic_ai_harness.* || "$AGENT" == pydantic_ai_harness:* ]]; then
-          exact_version harness-version "$HARNESS_VERSION" 0.67.0
-          packages+=("pydantic-ai-harness[coder]==$HARNESS_VERSION")
+          # Each Harness release pins the exact pydantic-ai-slim it was released with, and both go
+          # in one pip call, so an unpinned Harness resolves to the release matching it.
+          if [[ -n "$HARNESS_VERSION" ]]; then
+            exact_version harness-version "$HARNESS_VERSION" 0.67.0
+            packages+=("pydantic-ai-harness[coder]==$HARNESS_VERSION")
+          else
+            packages+=("pydantic-ai-harness[coder]")
+          fi
         fi
 
         # The credential the workflow already set is what turns tracing on, so a run that is

@@ -23,11 +23,11 @@ Workflows reference this action as `pydantic/pydantic-ai-action@v1`, so a releas
 
 ## Updating the pinned versions
 
-`pydantic-ai-version` and `harness-version` default to exact versions, so each Pydantic AI release
-needs an action release to reach workflows that use the defaults. Bump both defaults in
-`action.yml` and the Inputs table in `README.md` together (each Harness release requires the
-matching `pydantic-ai-slim`), let CI install and run them, and release it as a `v1.x.y`: a new
-default version is not a breaking change.
+`pydantic-ai-version` defaults to an exact version, so each Pydantic AI release needs an action
+release to reach workflows that use the default. Bump the default in `action.yml` and the Inputs
+table in `README.md`, let CI install and run it, and release it as a `v1.x.y`: a new default
+version is not a breaking change. The Harness follows on its own, since each of its releases pins
+the matching `pydantic-ai-slim`.
 
 A change that would break an existing workflow — renaming or removing an input, changing a default
 in a way a workflow would notice — is a `v2`, not a `v1.x`.

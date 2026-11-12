@@ -153,10 +153,11 @@ An `agent` ending in `.yml`, `.yaml` or `.json` is read as an agent spec, relati
 `pydantic-ai-harness` is installed, with its `coder` extra, only when `agent` names something inside
 it. An agent of your own that uses the Harness installs it through `pip-install`.
 
-Both packages are pinned to the exact versions each release of the action was tested with, so a
-workflow that pins the action to a commit gets the same agent code on every run. Set
-`pydantic-ai-version` to pick another release; with the default agent, set `harness-version` to the
-matching Harness release too (`0.67.0` goes with `2.67.0`).
+`pydantic-ai-slim` is pinned to the exact release each version of the action was tested with, so a
+workflow that pins the action to a commit gets the same agent code on every run; set
+`pydantic-ai-version` to pick another. Each Harness release requires the exact `pydantic-ai-slim`
+it was released with, and everything is installed in one `pip` call, so the Harness, including a
+bare `pydantic-ai-harness` in `pip-install`, resolves to the release matching it.
 
 ## Inputs
 
@@ -169,7 +170,7 @@ matching Harness release too (`0.67.0` goes with `2.67.0`).
 | `python-version` | `3.12` | The Python the agent runs on, 3.11 or later. |
 | `pip-install` | | Extra space-separated packages, such as the project your agent lives in. |
 | `pydantic-ai-version` | `2.67.0` | The exact `pydantic-ai-slim` version to install. |
-| `harness-version` | `0.67.0` | The exact `pydantic-ai-harness` version, installed when `agent` names the Harness. |
+| `harness-version` | | The exact `pydantic-ai-harness` version, installed when `agent` names the Harness. Defaults to the release matching `pydantic-ai-version`. |
 | `working-directory` | `.` | The directory packages are installed from and the agent runs in. |
 
 `pydantic-ai-slim` is installed with the `openai`, `anthropic` and `spec` extras; any other provider
