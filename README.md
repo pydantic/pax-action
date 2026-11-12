@@ -10,7 +10,7 @@ one prompt and gives you back what it said, as the step's `result` output.
 - uses: pydantic/pydantic-ai-action@v1
   with:
     model: openai:gpt-6.1-sol
-    prompt: Summarize what changed in this pull request.
+    prompt: Point out anything unclear in README.md.
   env:
     OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
@@ -101,13 +101,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          # The merge commit and both its parents, so `git diff HEAD^1 HEAD` is the pull
+          # request's change. The default depth of 1 leaves the agent nothing to diff against.
+          fetch-depth: 2
           persist-credentials: false
 
       - id: agent
         uses: pydantic/pydantic-ai-action@v1
         with:
           model: openai:gpt-6.1-sol
-          prompt: Summarize what changed in this pull request.
+          prompt: Summarize the pull request from git diff HEAD^1 HEAD.
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 
