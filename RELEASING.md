@@ -21,5 +21,13 @@ Workflows reference this action as `pydantic/pydantic-ai-action@v1`, so a releas
 4. Create a GitHub release from `v1.2.3`. The first release is the one that lists the action on the
    GitHub Marketplace: tick **Publish this Action to the GitHub Marketplace** in the release form.
 
+## Updating the pinned versions
+
+`pydantic-ai-version` and `harness-version` default to exact versions, so each Pydantic AI release
+needs an action release to reach workflows that use the defaults. Bump both defaults in
+`action.yml` and the Inputs table in `README.md` together (each Harness release requires the
+matching `pydantic-ai-slim`), let CI install and run them, and release it as a `v1.x.y`: a new
+default version is not a breaking change.
+
 A change that would break an existing workflow — renaming or removing an input, changing a default
 in a way a workflow would notice — is a `v2`, not a `v1.x`.

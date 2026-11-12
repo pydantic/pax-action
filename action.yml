@@ -31,13 +31,13 @@ inputs:
     required: false
     default: ''
   pydantic-ai-version:
-    description: The pydantic-ai-slim version specifier to install. Defaults to the minimum this action needs.
+    description: The exact pydantic-ai-slim version to install. Defaults to the one this release of the action was tested with.
     required: false
-    default: '>=2.44.0'
+    default: '2.67.0'
   harness-version:
-    description: The exact pydantic-ai-harness version to install. Setting it installs the Harness whatever the agent is.
+    description: The exact pydantic-ai-harness version, installed when agent names the Harness. Each Harness release needs the matching pydantic-ai-version (0.67.0 needs 2.67.0), so change them together.
     required: false
-    default: ''
+    default: '0.67.0'
   working-directory:
     description: The directory that packages are installed from and the agent runs in.
     required: false
@@ -72,17 +72,26 @@ runs:
           exit 1
         fi
 
-        packages=("pydantic-ai-slim[openai,anthropic,spec]$PYDANTIC_AI_VERSION")
+        # Exact versions, so a workflow that pins this action to a commit installs the same agent
+        # code on every run, rather than whatever was published since.
+        exact_version() {
+          if [[ ! "$2" =~ ^[0-9]+(\.[0-9]+)*([a-z]+[0-9]*)?$ ]]; then
+            echo "::error::$1 takes an exact version, such as $3, not '$2'."
+            exit 1
+          fi
+        }
+        exact_version pydantic-ai-version "$PYDANTIC_AI_VERSION" 2.67.0
+
+        packages=("pydantic-ai-slim[openai,anthropic,spec]==$PYDANTIC_AI_VERSION")
 
         # The Harness is what the default agent comes from, so it is installed when the agent
         # target names it and left out otherwise: a workflow running its own agent doesn't pay
         # for it, or have its dependencies resolved against a package it never imports.
         # `coder` adds what the Coder needs beyond the base install: without it, importing the
         # Coder fails, and its `grep` has no ripgrep to filter by file type.
-        if [[ -n "$HARNESS_VERSION" ]]; then
+        if [[ "$AGENT" == pydantic_ai_harness.* || "$AGENT" == pydantic_ai_harness:* ]]; then
+          exact_version harness-version "$HARNESS_VERSION" 0.67.0
           packages+=("pydantic-ai-harness[coder]==$HARNESS_VERSION")
-        elif [[ "$AGENT" == pydantic_ai_harness.* || "$AGENT" == pydantic_ai_harness:* ]]; then
-          packages+=("pydantic-ai-harness[coder]")
         fi
 
         # The credential the workflow already set is what turns tracing on, so a run that is
