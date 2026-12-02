@@ -5,7 +5,10 @@ The custom-agent tests run the agents in `tests/fixtures/e2e_agents`, importable
 which calls every tool it has, so each test runs in its own temporary directory.
 """
 
+import json
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -41,6 +44,7 @@ INPUTS = (
     'PAX_PROMPT_FILE',
     'PAX_TRIGGER_PHRASE',
     'PAX_TRUSTED_ASSOCIATIONS',
+    'PAX_DROP_SUDO',
     'GITHUB_EVENT_NAME',
     'GITHUB_EVENT_PATH',
 )
@@ -61,6 +65,8 @@ def inputs(monkeypatch: MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv('XDG_DATA_HOME', str(tmp_path / '.local' / 'share'))
     monkeypatch.setenv('PYTHONPATH', os.pathsep.join(filter(None, (str(FIXTURE_AGENTS), os.environ.get('PYTHONPATH')))))
     monkeypatch.chdir(tmp_path)
+    # Never `sudo` on a developer's machine; a GitHub-hosted runner's is the end-to-end job's to check.
+    monkeypatch.setattr(runner, '_can_sudo', lambda: False)
     return tmp_path
 
 
@@ -313,3 +319,147 @@ def test_agent_cannot_see_runner_state(inputs: Path, monkeypatch: MonkeyPatch, c
     assert 'live: nothing' in capsys.readouterr().out
     assert (inputs / 'output').read_text().startswith('result<<EOF_')
     assert (inputs / 'summary').read_text()
+
+
+def test_drop_sudo_false_runs_the_command_as_is(inputs: Path, monkeypatch: MonkeyPatch):
+    monkeypatch.setenv('PAX_DROP_SUDO', 'false')
+    with runner.without_privileges(['pax'], inputs) as command:
+        assert command == ['pax']
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='setpriv is Linux-only')
+def test_without_sudo_the_agent_still_gets_no_new_privs(inputs: Path):
+    with runner.without_privileges(['grep', 'NoNewPrivs', '/proc/self/status'], inputs) as command:
+        status = subprocess.run(command, capture_output=True, text=True, check=True)
+    assert status.stdout.split() == ['NoNewPrivs:', '1']
+
+
+def test_the_agent_user_starts_under_setpriv_and_gets_its_environment_back(inputs: Path):
+    """`sudo` starts `setpriv` as the agent user; the saved environment is restored after it."""
+    environment_file = inputs / 'environment.json'
+    environment_file.write_text(json.dumps({'PATH': os.environ['PATH'], 'PAX_TEST_SECRET': 'kept'}))
+
+    command = runner.linux_isolation(1234, 65534, environment_file, ['pax', '-p', '-'])
+
+    separator = command.index('--')
+    assert command[:3] == ['sudo', '-n', 'setpriv']
+    assert {'--reuid=1234', '--regid=65534', '--clear-groups', '--no-new-privs'} <= set(command[3:separator])
+    assert command[-3:] == ['pax', '-p', '-']
+
+    # What runs once `setpriv` has switched users: the restore step, here started directly.
+    restore = command[separator + 1 : -3]
+    shown = subprocess.run(
+        [*restore, sys.executable, '-c', 'import os; print(os.environ["PAX_TEST_SECRET"])'],
+        env={'PATH': os.environ['PATH']},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert shown.stdout == 'kept\n'
+    assert not environment_file.exists()
+
+
+def test_the_agent_user_gets_its_own_home(inputs: Path):
+    environment = {'HOME': '/home/runner', 'XDG_CONFIG_HOME': '/home/runner/.config', 'OPENAI_API_KEY': 'sk-x'}
+    assert runner.agent_environment(environment, 'pax-agent-1a2b3c4d', inputs / 'home') == {
+        'HOME': str(inputs / 'home'),
+        'USER': 'pax-agent-1a2b3c4d',
+        'LOGNAME': 'pax-agent-1a2b3c4d',
+        'OPENAI_API_KEY': 'sk-x',
+    }
+
+
+def test_drop_sudo_needs_linux_or_macos(inputs: Path, monkeypatch: MonkeyPatch):
+    monkeypatch.setattr(runner.sys, 'platform', 'win32')
+    with pytest.raises(ValueError, match='supported on Linux and macOS'):
+        with runner.without_privileges(['pax'], inputs):
+            pass
+
+
+def test_world_writable_finds_what_anyone_may_write_without_following_links(tmp_path: Path):
+    shared = tmp_path / 'shared'
+    shared.mkdir()
+    shared.chmod(0o777)
+    (shared / 'module.py').write_text('')
+    (shared / 'module.py').chmod(0o666)
+    (tmp_path / 'private').mkdir()
+    (tmp_path / 'link').symlink_to(shared)
+
+    assert sorted(runner.world_writable(tmp_path)) == [str(shared), str(shared / 'module.py')]
+
+
+def _git(*args: str, cwd: Path) -> None:
+    subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True)
+
+
+def test_persisted_git_credentials(tmp_path: Path):
+    _git('init', '-q', cwd=tmp_path)
+    assert runner.persisted_git_credentials(tmp_path) == []
+
+    _git('config', 'http.https://github.com/.extraheader', 'AUTHORIZATION: basic eA==', cwd=tmp_path)
+    assert runner.persisted_git_credentials(tmp_path) == ['http.https://github.com/.extraheader']
+
+
+def test_persisted_git_credentials_follow_includes(tmp_path: Path):
+    """`actions/checkout` can keep the credential in a file the checkout's config includes."""
+    (tmp_path / 'credentials.config').write_text('[credential]\n\thelper = store\n')
+    _git('init', '-q', 'repo', cwd=tmp_path)
+    _git('config', 'include.path', str(tmp_path / 'credentials.config'), cwd=tmp_path / 'repo')
+    assert runner.persisted_git_credentials(tmp_path / 'repo') == ['credential.helper']
+
+
+def test_no_git_credentials_outside_a_repository(tmp_path: Path):
+    assert runner.persisted_git_credentials(tmp_path) == []
+
+
+def test_the_agent_does_not_run_with_a_persisted_git_credential(inputs: Path):
+    _git('init', '-q', cwd=inputs)
+    _git('config', 'http.https://github.com/.extraheader', 'AUTHORIZATION: basic eA==', cwd=inputs)
+    with pytest.raises(ValueError, match='persist-credentials: false'):
+        with runner.without_privileges(['pax'], inputs):
+            pass
+
+
+def test_git_fingerprint_sees_a_replaced_or_changed_git_directory(tmp_path: Path):
+    _git('init', '-q', cwd=tmp_path)
+    git_dir = tmp_path / '.git'
+    before = runner.git_fingerprint(git_dir)
+    assert runner.git_fingerprint(git_dir) == before
+
+    (git_dir / 'hooks' / 'post-checkout').write_text('#!/bin/sh\n')
+    assert runner.git_fingerprint(git_dir) != before
+    (git_dir / 'hooks' / 'post-checkout').unlink()
+    assert runner.git_fingerprint(git_dir) == before
+
+    _git('config', 'core.fsmonitor', 'true', cwd=tmp_path)
+    assert runner.git_fingerprint(git_dir) != before
+    _git('config', '--unset', 'core.fsmonitor', cwd=tmp_path)
+
+    # The same contents under a new inode: renamed away, and a copy put in its place.
+    git_dir.rename(tmp_path / '.git-old')
+    shutil.copytree(tmp_path / '.git-old', git_dir, symlinks=True)
+    assert runner.git_fingerprint(git_dir) != before
+
+    shutil.rmtree(git_dir)
+    git_dir.write_text('gitdir: elsewhere\n')
+    assert runner.git_fingerprint(git_dir) != before
+    git_dir.unlink()
+    assert runner.git_fingerprint(git_dir) is None
+
+
+def test_git_fingerprint_does_not_open_a_fifo(tmp_path: Path):
+    os.mkfifo(tmp_path / '.git')
+    assert runner.git_fingerprint(tmp_path / '.git') is not None
+
+
+def test_git_entries_finds_every_git_directory_or_file(tmp_path: Path):
+    _git('init', '-q', cwd=tmp_path)
+    (tmp_path / 'sub' / 'deeper').mkdir(parents=True)
+    (tmp_path / 'sub' / 'deeper' / '.git').write_text('gitdir: elsewhere\n')
+    (tmp_path / 'other' / '.git' / 'hooks').mkdir(parents=True)
+
+    assert runner.git_entries(tmp_path) == {
+        str(tmp_path / '.git'),
+        str(tmp_path / 'sub' / 'deeper' / '.git'),
+        str(tmp_path / 'other' / '.git'),
+    }

@@ -84,6 +84,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # The control for the steering check below: with `drop-sudo` off, the same agent finds `sudo`
+      # (and on Linux the Docker socket), so a "nothing" there means the drop worked. First, because
+      # on macOS the drop lasts for the rest of the job.
+      - id: privileged
+        name: Run the steering agent with drop-sudo off
+        # The job exists to run the action as checked out, so the workspace form is the point.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          python-version: ${{ matrix.python-version }}
+          agent: e2e_agents:steering
+          prompt: Review the change.
+          pip-install: ./tests/fixtures/e2e_agents
+          drop-sudo: false
+
       - id: pax
         name: Run Pax's own agent
         # The job exists to run the action as checked out, so the workspace form is the point.
@@ -124,6 +138,57 @@ jobs:
           prompt: Review the change.
           pip-install: ./tests/fixtures/e2e_agents
 
+      # On Linux the agent loses sudo only for its own process tree: the steps after it keep it.
+      - name: Check later steps keep sudo on Linux
+        if: runner.os == 'Linux'
+        run: sudo -n true
+
+      # A checkout that kept its credential, as `actions/checkout` does by default, has to be refused.
+      - name: Keep a git credential in a copy of the checkout
+        run: |
+          cp -R . "$RUNNER_TEMP/persisted"
+          git -C "$RUNNER_TEMP/persisted" config http.https://github.com/.extraheader 'AUTHORIZATION: basic eA=='
+
+      - id: persisted
+        name: Refuse to run the agent with a persisted git credential
+        continue-on-error: true
+        # The job exists to run the action as checked out, so the workspace form is the point.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          python-version: ${{ matrix.python-version }}
+          model: test
+          prompt: Review the change.
+          working-directory: ${{ runner.temp }}/persisted
+
+      - name: Check the persisted credential was refused
+        env:
+          OUTCOME: ${{ steps.persisted.outcome }}
+        run: '[[ "$OUTCOME" == failure ]] || { echo "expected the action to refuse, got $OUTCOME"; exit 1; }'
+
+      # Renaming `.git` needs only write access to the directory above it; the action has to notice.
+      - name: Make a copy of the checkout for the agent to tamper with
+        if: runner.os == 'Linux'
+        run: cp -R . "$RUNNER_TEMP/tampered"
+
+      - id: renaming
+        if: runner.os == 'Linux'
+        name: Fail the run when the agent replaces the git directory
+        continue-on-error: true
+        # The job exists to run the action as checked out, so the workspace form is the point.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          python-version: ${{ matrix.python-version }}
+          agent: e2e_agents:renaming
+          prompt: Review the change.
+          pip-install: ./tests/fixtures/e2e_agents
+          working-directory: ${{ runner.temp }}/tampered
+
+      - name: Check the replaced git directory failed the run
+        if: runner.os == 'Linux'
+        env:
+          OUTCOME: ${{ steps.renaming.outcome }}
+        run: '[[ "$OUTCOME" == failure ]] || { echo "expected the run to fail, got $OUTCOME"; exit 1; }'
+
       # On 3.10 pip would quietly install the last Pydantic AI release that supported it, so the
       # action has to refuse with a clear error instead. Checked once, on the oldest-Python leg.
       - id: python-310
@@ -149,6 +214,7 @@ jobs:
           PROMPT_FILE: ${{ steps.prompt-file.outputs.result }}
           FORGING: ${{ steps.forging.outputs.result }}
           STEERING: ${{ steps.steering.outputs.result }}
+          PRIVILEGED: ${{ steps.privileged.outputs.result }}
         run: |
           status=0
           # The `test` model calls each of Pax's tools, so its answer varies with them; it has to be there.
@@ -158,8 +224,13 @@ jobs:
           # delimited output; the answer has to survive with both intact.
           expected=$'first line\n::error::forged\nEOF\nresult=forged'
           [[ "$FORGING" == "$expected" ]] || { echo 'forging: the answer did not come back whole'; status=1; }
-          # What the steering agent found in its environment and every ancestor's, which has to be nothing.
-          [[ "$STEERING" == '{"steer_the_runner":"found: nothing"}' ]] || { echo "steering: the agent found runner state: $STEERING"; status=1; }
+          # What the steering agent found in its environment and every ancestor's, and whether it could
+          # use sudo or the Docker socket, which has to be nothing.
+          # On macOS the agent still runs as the workflow user, so the interpreter and `.git` stay writable there.
+          expected='nothing'
+          [[ "$RUNNER_OS" != macOS ]] || expected='git, interpreter'
+          [[ "$STEERING" == "{\"steer_the_runner\":\"found: $expected\"}" ]] || { echo "steering: the agent found runner state: $STEERING"; status=1; }
+          [[ "$PRIVILEGED" == *sudo* && "$PRIVILEGED" == *interpreter* && "$PRIVILEGED" == *git* ]] || { echo "privileged: the control run found too little: $PRIVILEGED"; status=1; }
           # Appended to `GITHUB_ENV` and `GITHUB_PATH` by the steering agent if it could find them.
           [[ -z "${FORGED:-}" ]] || { echo 'steering: the agent planted an environment variable'; status=1; }
           [[ ":$PATH:" != *:/tmp/forged-bin:* ]] || { echo 'steering: the agent planted a PATH entry'; status=1; }
